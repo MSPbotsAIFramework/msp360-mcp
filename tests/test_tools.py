@@ -29,6 +29,7 @@ from msp360_mcp.settings import Settings
 # required params + annotation hints expected for each of the 12 tools.
 # Any signature change here is a breaking contract change (SOP section 13).
 EXPECTED_TOOLS = {
+    "msp360_get_package": ({"package_id"}, {"readOnlyHint": True, "destructiveHint": False}),
     "msp360_get_company": ({"company_id"}, {"readOnlyHint": True, "destructiveHint": False}),
     "msp360_provider_login": (set(), {"readOnlyHint": True}),
     "msp360_get_monitoring": (set(), {"readOnlyHint": True}),
@@ -61,7 +62,7 @@ async def test_tools_list_snapshot():
     tools = await mcp.list_tools()
     names = {t.name for t in tools}
     assert names == set(EXPECTED_TOOLS), f"unexpected tool set: {names}"
-    assert len(tools) == 13
+    assert len(tools) == 14
 
     by_name = {t.name: t for t in tools}
     for name, (expected_required, expected_annotations) in EXPECTED_TOOLS.items():
