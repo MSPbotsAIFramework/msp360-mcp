@@ -317,3 +317,37 @@ class Msp360Client:
         # docs/tickets/PRD-21608.md "Current state") -- the tool layer applies
         # limit/offset client-side, same convention as list_users/list_companies.
         return await self.get("/api/Packages")
+
+
+class GeneratedClient:
+    """Adapter for spec-generated tools (tools/generated.py): one generic request.
+
+    GET is retried (429/5xx/network) through the shared client. Every other method is
+    sent exactly once, so a write can never run twice; a 401/403 re-logs in once (the
+    request was refused, nothing was applied) and a 429/5xx on a write is reported.
+    """
+
+    def __init__(self, client: Msp360Client) -> None:
+        self._client = client
+
+    async def request(self, method: str, path: str, *, params=None, json_body=None, headers=None, **_unused: Any) -> Any:
+        if not path.startswith("/"):
+            raise Msp360ApiError(400, "Invalid path")
+        query = {k: v for k, v in (params or {}).items() if v is not None}
+        c = self._client
+        if method == "GET":
+            return await c._request("GET", path, params=query)  # noqa: SLF001 - same package
+        http = _get_http_client()
+        token = await c._get_token()  # noqa: SLF001
+        for attempt in range(2):
+            hdrs = {"Authorization": f"Bearer {token}", "Accept": "application/json", **(headers or {})}
+            try:
+                resp = await http.request(method, f"{BASE_URL}{path}", headers=hdrs, params=query, json=json_body)
+            except httpx.RequestError as exc:
+                raise Msp360ApiError(0, f"Could not reach MSP360: {type(exc).__name__}") from exc
+            if resp.status_code in (401, 403) and attempt == 0:
+                _token_cache.invalidate(c._fingerprint)  # noqa: SLF001
+                token = await c._get_token(force_refresh=True)  # noqa: SLF001
+                continue
+            return c._handle(resp)  # noqa: SLF001
+        raise Msp360ApiError(0, "request failed with no response")

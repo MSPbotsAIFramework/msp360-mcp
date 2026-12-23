@@ -36,7 +36,7 @@ INSTRUCTIONS = (
 MODULES = (auth, companies, domains, monitoring, packages, plans, user_computers, users)
 
 
-def create_mcp_server(settings: Settings) -> FastMCP:
+def create_mcp_server(settings: Settings, check_grant=None) -> FastMCP:
     mcp = FastMCP(
         name="msp360-mcp",
         instructions=INSTRUCTIONS,
@@ -48,11 +48,23 @@ def create_mcp_server(settings: Settings) -> FastMCP:
     )
     for module in MODULES:
         module.register(mcp)
+
+    # Spec-generated tools: every one (reads included) is off by default and is only
+    # registered when the server supplies check_grant (explicit-grant gate).
+    from .client import GeneratedClient
+    from .tools import generated
+    from .tools._common import client_or_none
+
+    def generated_factory():
+        client = client_or_none()
+        return None if client is None else GeneratedClient(client)
+
+    generated.register(mcp, generated_factory, check_grant=check_grant)
     return mcp
 
 
-def create_app(settings: Settings) -> Starlette:
-    mcp = create_mcp_server(settings)
+def create_app(settings: Settings, check_grant=None) -> Starlette:
+    mcp = create_mcp_server(settings, check_grant=check_grant)
     mcp_app = mcp.streamable_http_app()
 
     async def health(_: Request) -> JSONResponse:
