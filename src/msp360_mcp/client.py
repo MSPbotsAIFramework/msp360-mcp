@@ -27,6 +27,7 @@ import asyncio
 import hashlib
 import time
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -233,7 +234,7 @@ class Msp360Client:
     async def send_once(self, method: str, path: str, *, params: dict[str, Any] | None = None, json_body: Any = None) -> Any:
         """Send a change exactly once: no retry, no redirect following.
 
-        A 401/403 re-logs in and sends again, because the request was refused and nothing was applied. Returns the parsed
+        A 401/403 is reported as the vendor's refusal (the token cache is cleared, nothing is resent). Returns the parsed
         JSON, None for a real 204, or {"raw_response": ...} for a 2xx body that is not JSON. Raises Msp360ApiError with the
         HTTP status for 3xx, an empty 2xx body (the outcome is unknown) and every >= 400 answer.
         """
@@ -241,17 +242,13 @@ class Msp360Client:
         url = f"{BASE_URL}{path}"
         query = {k: v for k, v in (params or {}).items() if v is not None}
         token = await self._get_token()
-        for attempt in range(2):
-            headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
-            try:
-                resp = await client.request(method, url, headers=headers, params=query, json=json_body, follow_redirects=False)
-            except httpx.RequestError as exc:
-                raise Msp360ApiError(0, f"Could not reach MSP360: {type(exc).__name__}") from exc
-            if resp.status_code in (401, 403) and attempt == 0:
-                _token_cache.invalidate(self._fingerprint)
-                token = await self._get_token(force_refresh=True)
-                continue
-            break
+        headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+        try:
+            resp = await client.request(method, url, headers=headers, params=query, json=json_body, follow_redirects=False)
+        except httpx.RequestError as exc:
+            raise Msp360ApiError(0, f"Could not reach MSP360: {type(exc).__name__}") from exc
+        if resp.status_code in (401, 403):
+            _token_cache.invalidate(self._fingerprint)  # the next call logs in again; this change is not sent a second time
         status = resp.status_code
         if status >= 400:
             raise Msp360ApiError(status, self._extract_message(resp))
@@ -262,9 +259,12 @@ class Msp360Client:
         if not resp.content.strip():
             raise Msp360ApiError(status, "MSP360 answered without any content")
         try:
-            return resp.json()
+            data = resp.json()
         except ValueError:
             return {"raw_response": resp.text[:300]}
+        if data is None:
+            raise Msp360ApiError(status, "MSP360 answered without any content")
+        return data
 
     def _retry_delay(self, resp: httpx.Response, attempt: int) -> float:
         retry_after = resp.headers.get("Retry-After")
@@ -318,11 +318,11 @@ class Msp360Client:
 
     async def start_plan(self, hid: str, plan_id: str, mode: str | None) -> Any:
         body = {"Mode": mode} if mode is not None else {}
-        return await self.send_once("POST", f"/api/Computers/{hid}/Plans/{plan_id}/start", json_body=body)
+        return await self.send_once("POST", f"/api/Computers/{quote(hid, safe='')}/Plans/{quote(plan_id, safe='')}/start", json_body=body)
 
     async def stop_plan(self, hid: str, plan_id: str, force: bool | None) -> Any:
         body = {"Force": force} if force is not None else {}
-        return await self.send_once("POST", f"/api/Computers/{hid}/Plans/{plan_id}/stop", json_body=body)
+        return await self.send_once("POST", f"/api/Computers/{quote(hid, safe='')}/Plans/{quote(plan_id, safe='')}/stop", json_body=body)
 
     async def get_monitoring(self, user_id: str | None) -> Any:
         path = f"/api/Monitoring/{user_id}" if user_id else "/api/Monitoring"

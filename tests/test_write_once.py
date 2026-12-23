@@ -92,19 +92,18 @@ async def test_old_start_still_reports_started_on_json_answer():
 
 
 @pytest.mark.asyncio
-async def test_expired_token_is_refreshed_once_and_the_write_sent_again():
-    """A 401 means nothing was applied, so one re-login and one more send is safe."""
-    user = "u" + uuid.uuid4().hex
-    tok = _credentials_var.set(Credentials(username=user, password="p"))
-    try:
-        with respx.mock(assert_all_called=False) as m:
-            m.post(f"{BASE_URL}/api/Provider/Login").mock(return_value=Response(200, json={"access_token": "t", "expires_in": 3600}))
-            route = m.route(method="DELETE", url=f"{BASE_URL}/api/Packages/5").mock(side_effect=[Response(401, json={}), Response(200, json={"ok": 1})])
-            res = await _server().call_tool("msp360_packages_delete", {"id": "5"})
-            assert route.call_count == 2
-    finally:
-        _credentials_var.reset(tok)
-    assert "error" not in json.loads(res[1]["result"])
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c[0])
+@pytest.mark.parametrize("status", [401, 403])
+async def test_auth_refusal_is_not_resent(case, status):
+    data, n = await _run(case, dict(return_value=Response(status, json={"message": "denied"})))
+    assert n == 1 and data["error"]["retryable"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c[0])
+async def test_json_null_is_unknown(case):
+    data, n = await _run(case, dict(return_value=Response(200, content=b"null", headers={"content-type": "application/json"})))
+    assert n == 1 and "may already have been carried out" in data["error"]["message"]
 
 
 @pytest.mark.asyncio

@@ -4,7 +4,7 @@
 UNTESTED = True
 
 # Response keys never returned by any tool except the ones in SECRET_TOOLS: passwords, storage keys, tokens.
-DROP_PATTERN = r"pass(word|wd|phrase)?$|^pwd$|secret|accesskey|sharedkey|apikey|binarykey|token|encryptionkey"
+DROP_PATTERN = r"pass(word|wd|phrase)?$|^pwd$|secret|accesskey|sharedkey|apikey|binarykey|token|encryptionkey|^key$|password|hash|salt|^sas|connectionstring"
 
 # The computer and history lists page with {offset}/{count} path parameters.
 PAGING_PARAMS = (("count", "offset"),)
