@@ -316,13 +316,19 @@ class Msp360Client:
             params={"date.year": year, "date.month": month, "date.day": day},
         )
 
+    @staticmethod
+    def _segment(value: str, what: str) -> str:
+        if value in ("", ".", ".."):
+            raise Msp360ApiError(400, f"Invalid value for {what}")
+        return quote(value, safe="")
+
     async def start_plan(self, hid: str, plan_id: str, mode: str | None) -> Any:
         body = {"Mode": mode} if mode is not None else {}
-        return await self.send_once("POST", f"/api/Computers/{quote(hid, safe='')}/Plans/{quote(plan_id, safe='')}/start", json_body=body)
+        return await self.send_once("POST", f"/api/Computers/{self._segment(hid, 'hid')}/Plans/{self._segment(plan_id, 'plan_id')}/start", json_body=body)
 
     async def stop_plan(self, hid: str, plan_id: str, force: bool | None) -> Any:
         body = {"Force": force} if force is not None else {}
-        return await self.send_once("POST", f"/api/Computers/{quote(hid, safe='')}/Plans/{quote(plan_id, safe='')}/stop", json_body=body)
+        return await self.send_once("POST", f"/api/Computers/{self._segment(hid, 'hid')}/Plans/{self._segment(plan_id, 'plan_id')}/stop", json_body=body)
 
     async def get_monitoring(self, user_id: str | None) -> Any:
         path = f"/api/Monitoring/{user_id}" if user_id else "/api/Monitoring"

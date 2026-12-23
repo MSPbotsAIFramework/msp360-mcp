@@ -127,3 +127,10 @@ async def test_secrets_only_in_the_login_tool():
     desc = next(t for t in await srv.list_tools() if t.name == "msp360_provider_login_user").description
     assert desc.startswith("Returns a password / secret in plain text.")
     assert generated_notes.SECRET_TOOLS.keys() == {"msp360_provider_login_user"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", ["..", ".", ""])
+async def test_dot_segments_are_refused_locally(bad):
+    data, n = await _run(("msp360_start_plan", {"hid": "H1", "plan_id": bad}, PLAN + "/start"), dict(return_value=Response(200, json={})))
+    assert n == 0 and data["error"]["retryable"] is False
