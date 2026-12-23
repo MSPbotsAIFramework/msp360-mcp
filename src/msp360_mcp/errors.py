@@ -55,6 +55,32 @@ def to_envelope(exc: Msp360ApiError) -> str:
     return error_envelope(code, exc.message, retryable)
 
 
+WRITE_UNKNOWN = (
+    "Result unknown: the change may already have been carried out. "
+    "Check in the vendor system first; do not run it again before that."
+)
+WRITE_NOT_RUN = "Not carried out: the vendor is rate limiting (HTTP 429). Nothing was changed. Wait a moment, then it can be sent again."
+
+
+def write_unknown() -> str:
+    return _compact({"error": {"code": "upstream_error", "message": WRITE_UNKNOWN, "retryable": False}})
+
+
+def write_to_envelope(exc: Msp360ApiError) -> str:
+    """Error envelope for a change sent once: 429 was not carried out, other 4xx are the vendor's refusal, the rest is unknown."""
+    st = exc.status_code
+    if st == 429:
+        err = {"code": "rate_limited", "message": WRITE_NOT_RUN, "retryable": True, "http_status": st}
+    elif 400 <= st < 500 and st != 408:
+        code, _ = classify_status(st)
+        err = {"code": code, "message": exc.message[:400], "retryable": False, "http_status": st}
+    else:
+        err = {"code": "upstream_error", "message": WRITE_UNKNOWN, "retryable": False}
+        if st:
+            err["http_status"] = st
+    return _compact({"error": err})
+
+
 def dump_json(data: Any, max_chars: int = MAX_CHARS) -> str:
     """Serialize data compactly; if too large, trim the largest list field and flag truncation.
 

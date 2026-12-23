@@ -7,6 +7,7 @@ import sys
 
 from .server import create_app
 from .settings import get_settings
+from .tools import explicit
 
 
 def main() -> None:
@@ -21,7 +22,7 @@ def main() -> None:
         f"msp360-mcp listening on http://{settings.mcp_http_host}:{settings.mcp_http_port}/mcp",
         file=sys.stderr,
     )
-    uvicorn.run(create_app(settings), host=settings.mcp_http_host, port=settings.mcp_http_port)
+    uvicorn.run(create_app(settings, check_grant=explicit.opened), host=settings.mcp_http_host, port=settings.mcp_http_port)
 
 
 if __name__ == "__main__":
