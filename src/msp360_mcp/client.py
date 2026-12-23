@@ -230,6 +230,42 @@ class Msp360Client:
         # checkers see every path return, and as a guard against future edits.
         raise Msp360ApiError(0, "request failed with no response")
 
+    async def send_once(self, method: str, path: str, *, params: dict[str, Any] | None = None, json_body: Any = None) -> Any:
+        """Send a change exactly once: no retry, no redirect following.
+
+        A 401/403 re-logs in and sends again, because the request was refused and nothing was applied. Returns the parsed
+        JSON, None for a real 204, or {"raw_response": ...} for a 2xx body that is not JSON. Raises Msp360ApiError with the
+        HTTP status for 3xx, an empty 2xx body (the outcome is unknown) and every >= 400 answer.
+        """
+        client = _get_http_client()
+        url = f"{BASE_URL}{path}"
+        query = {k: v for k, v in (params or {}).items() if v is not None}
+        token = await self._get_token()
+        for attempt in range(2):
+            headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+            try:
+                resp = await client.request(method, url, headers=headers, params=query, json=json_body, follow_redirects=False)
+            except httpx.RequestError as exc:
+                raise Msp360ApiError(0, f"Could not reach MSP360: {type(exc).__name__}") from exc
+            if resp.status_code in (401, 403) and attempt == 0:
+                _token_cache.invalidate(self._fingerprint)
+                token = await self._get_token(force_refresh=True)
+                continue
+            break
+        status = resp.status_code
+        if status >= 400:
+            raise Msp360ApiError(status, self._extract_message(resp))
+        if status >= 300:
+            raise Msp360ApiError(status, "MSP360 answered with a redirect")
+        if status == 204:
+            return None
+        if not resp.content.strip():
+            raise Msp360ApiError(status, "MSP360 answered without any content")
+        try:
+            return resp.json()
+        except ValueError:
+            return {"raw_response": resp.text[:300]}
+
     def _retry_delay(self, resp: httpx.Response, attempt: int) -> float:
         retry_after = resp.headers.get("Retry-After")
         if retry_after:
@@ -282,11 +318,11 @@ class Msp360Client:
 
     async def start_plan(self, hid: str, plan_id: str, mode: str | None) -> Any:
         body = {"Mode": mode} if mode is not None else {}
-        return await self.post(f"/api/Computers/{hid}/Plans/{plan_id}/start", json_body=body)
+        return await self.send_once("POST", f"/api/Computers/{hid}/Plans/{plan_id}/start", json_body=body)
 
     async def stop_plan(self, hid: str, plan_id: str, force: bool | None) -> Any:
         body = {"Force": force} if force is not None else {}
-        return await self.post(f"/api/Computers/{hid}/Plans/{plan_id}/stop", json_body=body)
+        return await self.send_once("POST", f"/api/Computers/{hid}/Plans/{plan_id}/stop", json_body=body)
 
     async def get_monitoring(self, user_id: str | None) -> Any:
         path = f"/api/Monitoring/{user_id}" if user_id else "/api/Monitoring"
@@ -322,9 +358,8 @@ class Msp360Client:
 class GeneratedClient:
     """Adapter for spec-generated tools (tools/generated.py): one generic request.
 
-    GET is retried (429/5xx/network) through the shared client. Every other method is
-    sent exactly once, so a write can never run twice; a 401/403 re-logs in once (the
-    request was refused, nothing was applied) and a 429/5xx on a write is reported.
+    GET is retried (429/5xx/network) through the shared client. Every other method goes through
+    Msp360Client.send_once: sent once, redirects not followed, an unclear answer raised as an error.
     """
 
     def __init__(self, client: Msp360Client) -> None:
@@ -337,17 +372,4 @@ class GeneratedClient:
         c = self._client
         if method == "GET":
             return await c._request("GET", path, params=query)  # noqa: SLF001 - same package
-        http = _get_http_client()
-        token = await c._get_token()  # noqa: SLF001
-        for attempt in range(2):
-            hdrs = {"Authorization": f"Bearer {token}", "Accept": "application/json", **(headers or {})}
-            try:
-                resp = await http.request(method, f"{BASE_URL}{path}", headers=hdrs, params=query, json=json_body)
-            except httpx.RequestError as exc:
-                raise Msp360ApiError(0, f"Could not reach MSP360: {type(exc).__name__}") from exc
-            if resp.status_code in (401, 403) and attempt == 0:
-                _token_cache.invalidate(c._fingerprint)  # noqa: SLF001
-                token = await c._get_token(force_refresh=True)  # noqa: SLF001
-                continue
-            return c._handle(resp)  # noqa: SLF001
-        raise Msp360ApiError(0, "request failed with no response")
+        return await c.send_once(method, path, params=query, json_body=json_body)

@@ -9,7 +9,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from ..client import Msp360ApiError
-from ..errors import dump_json, to_envelope
+from ..errors import dump_json, to_envelope, write_to_envelope, write_unknown
 from ._common import NO_CREDENTIALS, client_or_none
 
 
@@ -111,9 +111,11 @@ def register(mcp: FastMCP) -> None:
         if client is None:
             return NO_CREDENTIALS
         try:
-            await client.start_plan(hid, plan_id, mode)
+            result = await client.start_plan(hid, plan_id, mode)
         except Msp360ApiError as exc:
-            return to_envelope(exc)
+            return write_to_envelope(exc)
+        if isinstance(result, dict) and set(result) == {"raw_response"}:
+            return write_unknown()
         return dump_json({"id": plan_id, "status": "started"})
 
     @mcp.tool(annotations=ToolAnnotations(destructiveHint=True, idempotentHint=True))
@@ -129,7 +131,9 @@ def register(mcp: FastMCP) -> None:
         if client is None:
             return NO_CREDENTIALS
         try:
-            await client.stop_plan(hid, plan_id, force)
+            result = await client.stop_plan(hid, plan_id, force)
         except Msp360ApiError as exc:
-            return to_envelope(exc)
+            return write_to_envelope(exc)
+        if isinstance(result, dict) and set(result) == {"raw_response"}:
+            return write_unknown()
         return dump_json({"id": plan_id, "status": "stopped"})

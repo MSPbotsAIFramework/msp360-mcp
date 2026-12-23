@@ -26,7 +26,8 @@ ENTRY_RUN = entry.main
 
 OPEN = {explicit.HEADER: "1"}
 READS = [op for op in OPS if op["cls"] == "read"]
-NOT_SERVED = [op for op in OPS if op["cls"] in ("write", "high_risk", "restricted_read")]
+ALL = list(OPS)
+CHANGING = [op for op in OPS if op["cls"] in ("write", "high_risk")]
 
 
 def _val(p):
@@ -37,12 +38,10 @@ def _val(p):
     return {"string": "v1", "integer": 7, "number": 1.5, "boolean": True, "object": {"k": "v"}}.get(p["type"], "v1")
 
 
-def _args(op, confirm=False):
+def _args(op):
     a = {p["py"]: _val(p) for p in op["params"] if p.get("req")}
     if op.get("body") and op["body"].get("req"):
         a["body"] = "<x/>" if op["body"]["kind"] == "text" else {"k": "v"}
-    if confirm:
-        a["confirm"] = True
     return a
 
 
@@ -104,11 +103,11 @@ def test_the_list_without_the_header_is_what_it_was_before(rpc):
     assert not rpc.sent
 
 
-def test_the_header_adds_only_the_read_tools_and_marks_them(rpc):
+def test_the_header_adds_every_tool_and_marks_them(rpc):
     before = tools(rpc("tools/list"))
     after = tools(rpc("tools/list", headers=OPEN))
     new = set(after) - set(before)
-    assert new == {op["name"] for op in READS} and new
+    assert new == {op["name"] for op in ALL} and new
     assert all(after[n]["_meta"][explicit.MARK] is True for n in new)
     assert {n: after[n] for n in before} == before  # tools in use are listed exactly as before
     assert tools(rpc("tools/list")) == before  # nothing sticks between requests
@@ -128,13 +127,23 @@ def test_a_new_tool_runs_with_the_header(rpc):
     assert rpc.sent and rpc.sent[-1].method == op["method"]  # the vendor request was made (after a login call, where the vendor has one)
 
 
-def test_the_header_does_not_open_writes_high_risk_or_restricted_reads(rpc):
-    listed = tools(rpc("tools/list", headers=OPEN))
-    assert not ({op["name"] for op in NOT_SERVED} & set(listed))
-    for op in NOT_SERVED:
-        res = rpc("tools/call", {"name": op["name"], "arguments": _args(op, confirm=True)}, OPEN)
-        assert res["isError"], op["name"]
+def test_changing_tools_are_refused_without_the_header_and_nothing_reaches_the_vendor(rpc):
+    listed = tools(rpc("tools/list"))
+    assert not ({op["name"] for op in CHANGING} & set(listed))
+    for op in CHANGING:
+        res = rpc("tools/call", {"name": op["name"], "arguments": _args(op)})
+        assert res["isError"] and "Unknown tool" in res["content"][0]["text"], op["name"]
     assert not rpc.sent
+
+
+def test_changing_tools_have_no_confirm_parameter_and_run_with_the_header(rpc):
+    listed = tools(rpc("tools/list", headers=OPEN))
+    for op in CHANGING:
+        assert "confirm" not in listed[op["name"]]["inputSchema"].get("properties", {}), op["name"]
+    op = CHANGING[0]
+    res = rpc("tools/call", {"name": op["name"], "arguments": _args(op)}, OPEN)
+    assert not res.get("isError"), res
+    assert rpc.sent[-1].method == op["method"]
 
 
 def test_the_production_entry_passes_the_gate(monkeypatch):
